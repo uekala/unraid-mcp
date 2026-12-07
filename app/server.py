@@ -571,20 +571,115 @@ def jobradar_lauf_eintragen(status: str, gefunden: int = 0, neu: int = 0, hinwei
     return json.dumps(fertig, ensure_ascii=False)
 
 
+# Zugriffsprotokoll: eine Zeile pro Anfrage (Zeit, Status, Herkunft, Werkzeug, Ziel) auf stdout.
+# Inhalte, Argumente außer den Zielangaben und Tokens werden nie protokolliert.
+PROTOKOLL = os.environ.get("ZUGRIFFSPROTOKOLL", "1") != "0"
+MAX_ANFRAGE = 8 * 1024 * 1024
+_ZIEL_FELDER = ("name", "aktion", "pfad", "bereich")
+
+
+def _protokoll(zeile):
+    if PROTOKOLL:
+        print(f"{dt.datetime.now().isoformat(timespec='seconds')} zugriff {zeile}", flush=True)
+
+
+def _sauber(wert, grenze=80):
+    """Für eine Protokollzeile: keine Steuerzeichen, keine Leerzeichen, gekürzt."""
+    return re.sub(r"[\s\x00-\x1f\x7f]+", "_", str(wert))[:grenze]
+
+
+def _herkunft(scope, kopf):
+    ip = (scope.get("client") or ("?",))[0]
+    teile = [f"von={_sauber(ip, 45)}"]
+    if kopf.get(b"tailscale-funnel-request"):
+        teile.append("funnel")
+    if login := kopf.get(b"tailscale-user-login"):
+        teile.append(f"tailnet={_sauber(login.decode(errors='replace'))}")
+    return " ".join(teile)
+
+
+def _beschreibe(roh):
+    """Methoden und Werkzeuge einer JSON-RPC-Anfrage (auch Stapel) kurz zusammenfassen."""
+    if not roh:
+        return "-"
+    try:
+        daten = json.loads(roh)
+    except ValueError:
+        return "ungueltiges-json"
+    teile = []
+    for nachricht in (daten if isinstance(daten, list) else [daten])[:20]:
+        if not isinstance(nachricht, dict):
+            continue
+        methode = nachricht.get("method", "?")
+        if methode != "tools/call":
+            teile.append(f"methode={_sauber(methode, 40)}")
+            continue
+        params = nachricht.get("params") or {}
+        args = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
+        ziel = [f"{k}={_sauber(args[k])}" for k in _ZIEL_FELDER if k in args]
+        teile.append(" ".join([f"werkzeug={_sauber(params.get('name', '?'), 40)}", *ziel]))
+    return "; ".join(teile) or "-"
+
+
 def mit_token(app):
-    """ASGI-Hülle: jede HTTP-Anfrage braucht 'Authorization: Bearer <MCP_TOKEN>' (außer /gesund)."""
+    """ASGI-Hülle: jede HTTP-Anfrage braucht 'Authorization: Bearer <MCP_TOKEN>' (außer /gesund).
+    Jede Anfrage – erlaubt oder abgewiesen – landet im Zugriffsprotokoll."""
+    async def antwort(send, status, text, typ=b"text/plain", extra=()):
+        await send({"type": "http.response.start", "status": status,
+                    "headers": [(b"content-type", typ), *extra]})
+        await send({"type": "http.response.body", "body": text})
+
     async def huelle(scope, receive, send):
         if scope["type"] != "http":
             return await app(scope, receive, send)
         if scope.get("path") == "/gesund":
-            await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"text/plain")]})
-            return await send({"type": "http.response.body", "body": f"ok {VERSION}".encode()})
-        kopf = dict(scope.get("headers") or []).get(b"authorization", b"").decode()
-        if not kopf.startswith("Bearer ") or not hmac.compare_digest(kopf[7:].strip(), TOKEN):
-            await send({"type": "http.response.start", "status": 401,
-                        "headers": [(b"content-type", b"application/json"), (b"www-authenticate", b"Bearer")]})
-            return await send({"type": "http.response.body", "body": b'{"error":"unauthorized"}'})
-        return await app(scope, receive, send)
+            return await antwort(send, 200, f"ok {VERSION}".encode())
+        kopf = dict(scope.get("headers") or [])
+        anfrage = f"{_sauber(scope.get('method'), 10)} {_sauber(scope.get('path'), 60)}"
+        herkunft = _herkunft(scope, kopf)
+        auth = kopf.get(b"authorization", b"").decode(errors="replace")
+        if not auth.startswith("Bearer ") or not hmac.compare_digest(auth[7:].strip(), TOKEN):
+            _protokoll(f"401 {anfrage} {herkunft} abgewiesen")
+            return await antwort(send, 401, b'{"error":"unauthorized"}', b"application/json",
+                                 [(b"www-authenticate", b"Bearer")])
+
+        # Anfragekörper einmal lesen (für das Protokoll) und unverändert weitergeben
+        teile, groesse = [], 0
+        while True:
+            nachricht = await receive()
+            if nachricht["type"] == "http.disconnect":
+                return None
+            teile.append(nachricht.get("body", b""))
+            groesse += len(teile[-1])
+            if groesse > MAX_ANFRAGE:
+                _protokoll(f"413 {anfrage} {herkunft} zu-gross")
+                return await antwort(send, 413, b"request too large")
+            if not nachricht.get("more_body", False):
+                break
+        koerper = b"".join(teile)
+        geliefert = False
+
+        async def nochmal():
+            nonlocal geliefert
+            if not geliefert:
+                geliefert = True
+                return {"type": "http.request", "body": koerper, "more_body": False}
+            return await receive()
+
+        status = 0
+
+        async def merken(nachricht):
+            nonlocal status
+            if nachricht["type"] == "http.response.start":
+                status = nachricht["status"]
+            await send(nachricht)
+
+        beginn = time.monotonic()
+        try:
+            return await app(scope, nochmal, merken)
+        finally:
+            dauer = round((time.monotonic() - beginn) * 1000)
+            _protokoll(f"{status or 'abbruch'} {anfrage} {herkunft} {_beschreibe(koerper)} ({dauer} ms)")
     return huelle
 
 
@@ -597,7 +692,7 @@ def main():
         host="0.0.0.0",
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
     )
-    print(f"Unraid MCP {VERSION} auf Port {PORT}, Pfad /mcp", flush=True)
+    print(f"Unraid MCP {VERSION} auf Port {PORT}, Pfad /mcp, Zugriffsprotokoll {'an' if PROTOKOLL else 'aus'}", flush=True)
     uvicorn.run(mit_token(app), host="0.0.0.0", port=PORT, log_level="warning", proxy_headers=True, forwarded_allow_ips="*")
 
 

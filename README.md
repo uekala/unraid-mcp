@@ -30,6 +30,7 @@ Keine freie Shell. Pfade beginnen mit der Wurzel: `appdata/filen-webdav/data/opt
 | Zugangsdaten-Dateien | `rclone.conf`, `.env`, `*.key`, `*.pem`, `secrets*` u. Ä. sind nie lesbar oder schreibbar |
 | Maskierung | Passwörter, Tokens und Schlüssel erscheinen als `***`: in `container_details`, in JSON-Dateien (nach Schlüsselnamen), in `.env`-, `.conf`- und `.yaml`-Zeilen (`SCHLUESSEL=Wert`), in Unraid-Vorlagen (`Mask="true"` oder geheimer Name) und – als JWT oder `Bearer …` – überall, auch in Protokollen. Beim Zurückschreiben von JSON bleibt der alte Wert; andere Dateien mit `***` werden nicht geschrieben |
 | Kopie | vor jedem Schreiben entsteht `<datei>.<JJJJMMTT-hhmmss>.bak` |
+| Zugriffsprotokoll | jede Anfrage an `/mcp` – auch abgewiesene – ergibt eine Zeile in `docker logs unraid-mcp`: Zeit, Status, Herkunft, Werkzeug und Ziel (`name`, `aktion`, `pfad`, `bereich`), nie Inhalte oder Tokens. Suchen z. B. mit `docker logs unraid-mcp 2>&1 \| grep 'zugriff 401'` |
 
 Der Token bleibt trotzdem der Schlüssel zu allen Containern: nur in Unraid und im Connector hinterlegen, bei Verdacht
 neu erzeugen.
@@ -107,6 +108,7 @@ löschen und keine Einstellungen ändern.
 | `SCHREIBEN_ERLAUBT` | Ordner unter appdata, die geändert werden dürfen | `filen-webdav` |
 | `GESPERRT` | Ordner unter appdata, die nicht erreichbar sind | `kassensturz,stichtag` |
 | `MAX_DATEI_KB` | größte Datei zum Lesen/Schreiben | `1024` |
+| `ZUGRIFFSPROTOKOLL` | `0` schaltet das Zugriffsprotokoll ab | `1` |
 | `APPDATA_PFAD` / `VORLAGEN_PFAD` | Einhängepunkte im Container | `/appdata` / `/vorlagen` |
 | `JOBRADAR_CONTAINER` | Name des Jobradar-Containers | `jobradar` |
 | `JOBRADAR_URL` | feste Adresse statt der automatischen, z. B. `http://192.168.1.10:8096` | leer |

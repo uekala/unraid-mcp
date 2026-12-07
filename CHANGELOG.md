@@ -1,5 +1,13 @@
 # Änderungen
 
+## 0.4.0
+
+- Zugriffsprotokoll: Jede Anfrage an `/mcp` ergibt eine Zeile auf stdout (`docker logs unraid-mcp`), auch abgewiesene.
+  Sie enthält Zeit, HTTP-Status, Herkunft (Adresse, `funnel` bei Tailscale-Funnel-Anfragen, Tailnet-Login falls
+  vorhanden), das aufgerufene Werkzeug und dessen Ziel (`name`, `aktion`, `pfad`, `bereich`) sowie die Dauer.
+  Dateiinhalte, übrige Argumente und Tokens werden nie protokolliert. Abschalten mit `ZUGRIFFSPROTOKOLL=0`.
+- Anfragen über 8 MB werden mit 413 abgewiesen.
+
 ## 0.3.0
 
 - Neue Werkzeuge für Jobradar: `jobradar_lesen`, `jobradar_stellen_anlegen` (mit Dublettenprüfung) und
