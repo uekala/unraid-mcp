@@ -7,7 +7,7 @@ eigener Connector in Claude. Läuft als Docker-Container auf Unraid.
 |---|---|
 | `container_liste` | alle Container mit Zustand, Image, Ports, Neustarts |
 | `container_protokoll` | Protokoll eines Containers, mit Suche und Zeitfenster |
-| `container_details` | Image, Umgebungsvariablen (Geheimnisse maskiert), Pfade, Ports |
+| `container_details` | Image, Umgebungsvariablen (Werte maskiert, außer unkritischen Namen, Zahlen und Schaltern), Pfade, Ports |
 | `container_aktion` | `start`, `stop`, `restart` |
 | `container_statistik` | CPU und RAM der laufenden Container |
 | `system_status` | Laufzeit, Last, RAM, Docker-Übersicht, Platz |
@@ -109,6 +109,7 @@ löschen und keine Einstellungen ändern.
 | `GESPERRT` | Ordner unter appdata, die nicht erreichbar sind | `kassensturz,stichtag` |
 | `MAX_DATEI_KB` | größte Datei zum Lesen/Schreiben | `1024` |
 | `ZUGRIFFSPROTOKOLL` | `0` schaltet das Zugriffsprotokoll ab | `1` |
+| `ENV_KLARTEXT` | weitere Namen von Umgebungsvariablen, deren Werte `container_details` im Klartext zeigt (kommagetrennt) | – (immer: `TZ`, `PATH`, `LANG`, `LC_ALL`, `HOME`, `HOSTNAME`, `NODE_ENV`, `NODE_VERSION`, `YARN_VERSION`, `PYTHON_VERSION`) |
 | `APPDATA_PFAD` / `VORLAGEN_PFAD` | Einhängepunkte im Container | `/appdata` / `/vorlagen` |
 | `JOBRADAR_CONTAINER` | Name des Jobradar-Containers | `jobradar` |
 | `JOBRADAR_URL` | feste Adresse statt der automatischen, z. B. `http://192.168.1.10:8096` | leer |

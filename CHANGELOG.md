@@ -1,5 +1,12 @@
 # Änderungen
 
+## 0.5.0
+
+- `container_details` maskiert die Werte von Umgebungsvariablen jetzt grundsätzlich. Im Klartext erscheinen nur
+  unkritische Namen (`TZ`, `PATH`, `LANG` und ähnliche, erweiterbar über `ENV_KLARTEXT`) sowie reine Zahlen und
+  Schalterwerte. Vorher entschied allein der Name (`token`, `secret`, `key` …); ein geheimer Wert in einer
+  unauffällig benannten Variable erschien deshalb im Klartext.
+
 ## 0.4.0
 
 - Zugriffsprotokoll: Jede Anfrage an `/mcp` ergibt eine Zeile auf stdout (`docker logs unraid-mcp`), auch abgewiesene.

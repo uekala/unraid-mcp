@@ -33,6 +33,7 @@ services:
       DOCKER_HOST: tcp://unraid-mcp-docker:2375
       SCHREIBEN_ERLAUBT: filen-webdav
       GESPERRT: kassensturz,stichtag
+      # ENV_KLARTEXT: MCP_BIND,MCP_PORT   # weitere Variablen, deren Werte container_details im Klartext zeigt
       TZ: Europe/Berlin
     volumes:
       - /mnt/user/appdata:/appdata

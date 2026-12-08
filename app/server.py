@@ -52,6 +52,22 @@ GEHEIME_DATEI = re.compile(r"(^\.env$|^rclone\.conf$|\.(key|pem|p12|pfx|kdbx)$|^
 GESCHUETZT = _liste("GESCHUETZT", "unraid-mcp,unraid-mcp-docker")
 GEHEIM = re.compile(r"(pass|token|secret|key|pwd|credential)", re.IGNORECASE)
 MASKE = "***"
+# container_details: Der Wert einer Umgebungsvariable erscheint nur im Klartext, wenn ihr Name hier steht oder der Wert
+# eine reine Zahl oder ein Schalter ist. Am Namen allein lässt sich nicht erkennen, ob ein Wert geheim ist.
+# ENV_KLARTEXT (kommagetrennt) ergänzt die Liste um eigene Namen.
+ENV_KLARTEXT = {
+    "TZ",
+    "PATH",
+    "LANG",
+    "LC_ALL",
+    "HOME",
+    "HOSTNAME",
+    "NODE_ENV",
+    "NODE_VERSION",
+    "YARN_VERSION",
+    "PYTHON_VERSION",
+} | _liste("ENV_KLARTEXT", "")
+_HARMLOS = re.compile(r"\d{1,10}|true|false|yes|no|on|off|ja|nein", re.IGNORECASE)
 # Werte, die unabhängig vom Dateityp nie im Klartext erscheinen: JWTs (z. B. HA-Tokens) und Bearer/Basic-Angaben
 _JWT = re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
 _AUTH = re.compile(r"(\b(?:Bearer|Basic)\s+)[A-Za-z0-9._~+/=-]{8,}", re.IGNORECASE)
@@ -95,10 +111,13 @@ def container(name):
 
 
 def maskiere_env(env):
+    """Umgebungsvariablen eines Containers: Klartext nur für Namen aus ENV_KLARTEXT sowie für reine Zahlen und
+    Schalterwerte, alles andere als ***. Namen, die nach einem Geheimnis klingen (GEHEIM), bleiben immer maskiert."""
     aus = {}
     for zeile in env or []:
         k, _, v = zeile.partition("=")
-        aus[k] = MASKE if (v and GEHEIM.search(k)) else v
+        offen = not GEHEIM.search(k) and (k in ENV_KLARTEXT or _HARMLOS.fullmatch(v))
+        aus[k] = v if (not v or offen) else MASKE
     return aus
 
 
@@ -245,7 +264,8 @@ def container_protokoll(name: str, zeilen: int = 200, suche: str = "", seit_minu
 
 @werkzeug
 def container_details(name: str) -> str:
-    """Einstellungen eines Containers: Image, Umgebungsvariablen (Geheimnisse maskiert), Pfade, Ports, Netzwerk."""
+    """Einstellungen eines Containers: Image, Umgebungsvariablen, Pfade, Ports, Netzwerk. Werte von Umgebungsvariablen
+    erscheinen als ***, außer bei unkritischen Namen (ENV_KLARTEXT), reinen Zahlen und Schaltern."""
     c = container(name)
     a = c.attrs
     hc = a.get("HostConfig", {})
