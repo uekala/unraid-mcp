@@ -1,6 +1,6 @@
 """Unraid MCP – Fernzugriff auf Container, Protokolle und Appdata eines Unraid-Servers über das Model Context Protocol.
 
-Zugriff nur mit Bearer-Token (MCP_TOKEN). Keine freie Shell: Container steuern, Protokolle lesen,
+Zugriff nur mit Bearer-Token (MCP_TOKEN, weitere Zugänge mit eigenem Token und eigener Rolle). Keine freie Shell: Container steuern, Protokolle lesen,
 Dateien unter den freigegebenen Wurzeln lesen und schreiben.
 """
 
@@ -16,6 +16,7 @@ import shutil
 import socket
 import struct
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -30,6 +31,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 with open(os.path.join(os.path.dirname(__file__), "VERSION")) as _f:
     VERSION = _f.read().strip()
 TOKEN = os.environ.get("MCP_TOKEN", "")
+MIN_TOKEN = 32
 PORT = int(os.environ.get("PORT", "8765"))
 MAX_LESEN = int(os.environ.get("MAX_DATEI_KB", "1024")) * 1024
 MAX_AUSGABE = 60_000
@@ -449,6 +451,33 @@ def datei_schreiben(pfad: str, inhalt: str) -> str:
     return f"geschrieben: {pfad} ({len(inhalt.encode())} B)" + (f", Kopie: {os.path.basename(sicherung)}" if sicherung else "")
 
 
+_AENDERN = threading.Lock()
+
+
+@werkzeug
+def datei_ersetzen(pfad: str, alt: str, neu: str) -> str:
+    """Eine Stelle in einer Textdatei ersetzen, ohne die ganze Datei zu schicken. alt muss so, wie datei_lesen es zeigt,
+    genau einmal vorkommen; hat inzwischen jemand anderes die Stelle geändert, passiert nichts. Für gemeinsam gepflegte
+    Dateien besser als datei_schreiben, weil fremde Änderungen an anderen Stellen erhalten bleiben. Nicht für JSON."""
+    ziel = aufloesen(pfad, schreiben=True)
+    if ziel.lower().endswith(".json"):
+        raise Fehler("JSON-Dateien bitte mit datei_schreiben ändern")
+    if not os.path.isfile(ziel):
+        raise Fehler("Keine Datei")
+    if os.path.getsize(ziel) > MAX_LESEN:
+        raise Fehler(f"Datei größer als {MAX_LESEN // 1024} KB")
+    if not alt or MASKE in alt or MASKE in neu:
+        raise Fehler("alt darf nicht leer sein, und *** ist weder in alt noch in neu erlaubt")
+    with _AENDERN:
+        with open(ziel, encoding="utf-8", newline="") as f:
+            text = f.read()
+        # Gesucht wird auch in der maskierten Fassung: Sonst ließe sich ein Geheimnis durch Probieren erraten.
+        sichtbar = maskiere_text(text, "xml" if ziel.lower().endswith(".xml") else "text")
+        if sichtbar.count(alt) != 1 or text.count(alt) != 1:
+            raise Fehler("alt kommt nicht genau einmal vor – Datei neu lesen und eine eindeutige Stelle angeben")
+        return datei_schreiben(pfad, text.replace(alt, neu))
+
+
 # ---------- Jobradar (eigener Dienst im Heimnetz) ----------
 # Die Werkzeuge rufen die REST-API des Jobradar-Containers auf. Adresse und Anmeldung bleiben im Server:
 # Die Adresse ergibt sich aus dem veröffentlichten Port des Containers und dem Gateway des eigenen Netzes,
@@ -641,7 +670,7 @@ def _beschreibe(roh):
         return "-"
     try:
         daten = json.loads(roh)
-    except ValueError:
+    except (ValueError, RecursionError):
         return "ungueltiges-json"
     teile = []
     for nachricht in (daten if isinstance(daten, list) else [daten])[:20]:
@@ -658,9 +687,83 @@ def _beschreibe(roh):
     return "; ".join(teile) or "-"
 
 
-def mit_token(app):
-    """ASGI-Hülle: jede HTTP-Anfrage braucht 'Authorization: Bearer <MCP_TOKEN>' (außer /gesund).
+# Werkzeuge, die nichts verändern. Ein Zugang mit der Rolle „lesen“ erreicht nur diese; ein neues Werkzeug ist für ihn
+# gesperrt, bis es hier steht.
+NUR_LESEN = frozenset({
+    "container_liste", "container_protokoll", "container_details", "container_statistik", "system_status",
+    "ordner_inhalt", "datei_lesen", "jobradar_lesen",
+})
+
+
+def zugaenge(env=None):
+    """Alle Zugänge als Liste (Name, Token, darf schreiben). MCP_TOKEN ist der Hauptzugang und darf alles.
+    MCP_TOKEN_<NAME> ist ein weiterer; er liest nur, außer MCP_ROLLE_<NAME> ist „schreiben“. Ein fehlerhafter weiterer
+    Zugang gilt nicht und hält den Server nicht auf."""
+    env = os.environ if env is None else env
+    haupt = env.get("MCP_TOKEN", "")
+    aus = [(_sauber(env.get("MCP_NAME", "").strip() or "haupt", 30), haupt, True)]
+    for schluessel in sorted(env):
+        if not (treffer := re.fullmatch(r"MCP_TOKEN_([A-Z0-9_]{1,30})", schluessel)):
+            continue
+        name, token = treffer[1].lower(), env[schluessel].strip()
+        if not token:
+            continue
+        rolle = env.get(f"MCP_ROLLE_{treffer[1]}", "").strip().lower() or "lesen"
+        if len(token) < MIN_TOKEN:
+            print(f"Zugang „{name}“ gilt nicht: Token kürzer als {MIN_TOKEN} Zeichen", flush=True)
+        elif any(token == t for _, t, _ in aus) or any(name == n for n, _, _ in aus):
+            print(f"Zugang „{name}“ gilt nicht: Token oder Name ist schon vergeben", flush=True)
+        elif rolle not in ("lesen", "schreiben"):
+            print(f"Zugang „{name}“ gilt nicht: MCP_ROLLE_{treffer[1]} muss lesen oder schreiben sein", flush=True)
+        else:
+            aus.append((name, token, rolle == "schreiben"))
+    return aus
+
+
+def _eindeutig(paare):
+    """Doppelte Schlüssel ablehnen: Sonst könnten Prüfung und Server verschiedene Werte lesen."""
+    aus = dict(paare)
+    if len(aus) != len(paare):
+        raise ValueError("doppelter Schlüssel")
+    return aus
+
+
+def nur_lesend(koerper):
+    """Prüft die Anfrage eines Zugangs, der nur lesen darf. Ergebnis: (Körper zum Weitergeben, None) oder
+    (None, Antwort). Weiter geht genau das, was hier geprüft wurde, neu geschrieben."""
+    if not koerper:
+        return koerper, None
+    try:
+        daten = json.loads(koerper, object_pairs_hook=_eindeutig)
+    except (ValueError, RecursionError):
+        daten = None
+    if not isinstance(daten, dict):
+        return None, {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Ungültige Anfrage"}}
+    if daten.get("method") == "tools/call":
+        params = daten.get("params")
+        name = params.get("name") if isinstance(params, dict) else None
+        if not isinstance(name, str) or name not in NUR_LESEN:
+            text = "Dieser Zugang darf nur lesen."
+            return None, {"jsonrpc": "2.0", "id": daten.get("id"),
+                          "result": {"isError": True, "content": [{"type": "text", "text": text}]}}
+    return json.dumps(daten).encode(), None
+
+
+def mit_token(app, liste=None):
+    """ASGI-Hülle: jede HTTP-Anfrage braucht 'Authorization: Bearer <Token>' eines Zugangs (außer /gesund).
     Jede Anfrage – erlaubt oder abgewiesen – landet im Zugriffsprotokoll."""
+    liste = zugaenge() if liste is None else liste
+
+    def erkennen(auth):
+        # Bytes vergleichen: compare_digest lehnt Text mit Umlauten u. Ä. mit einem Fehler ab
+        if not auth.startswith(b"Bearer "):
+            return None
+        gefunden = None
+        for name, token, schreiben in liste:      # immer alle vergleichen, damit die Dauer nichts verrät
+            if hmac.compare_digest(auth[7:].strip(), token.encode()):
+                gefunden = (name, schreiben)
+        return gefunden
+
     async def antwort(send, status, text, typ=b"text/plain", extra=()):
         await send({"type": "http.response.start", "status": status,
                     "headers": [(b"content-type", typ), *extra]})
@@ -674,12 +777,12 @@ def mit_token(app):
         kopf = dict(scope.get("headers") or [])
         anfrage = f"{_sauber(scope.get('method'), 10)} {_sauber(scope.get('path'), 60)}"
         herkunft = _herkunft(scope, kopf)
-        # Bytes vergleichen: compare_digest lehnt Text mit Umlauten u. Ä. mit einem Fehler ab
-        auth = kopf.get(b"authorization", b"")
-        if not auth.startswith(b"Bearer ") or not hmac.compare_digest(auth[7:].strip(), TOKEN.encode()):
+        zugang = erkennen(kopf.get(b"authorization", b""))
+        if zugang is None:
             _protokoll(f"401 {anfrage} {herkunft} abgewiesen")
             return await antwort(send, 401, b'{"error":"unauthorized"}', b"application/json",
                                  [(b"www-authenticate", b"Bearer")])
+        herkunft = f"wer={zugang[0]} {herkunft}"
 
         # Anfragekörper einmal lesen (für das Protokoll) und unverändert weitergeben
         teile, groesse = [], 0
@@ -695,6 +798,16 @@ def mit_token(app):
             if not nachricht.get("more_body", False):
                 break
         koerper = b"".join(teile)
+        if not zugang[1]:
+            weiter, absage = nur_lesend(koerper)
+            if absage is not None:
+                _protokoll(f"gesperrt {anfrage} {herkunft} {_beschreibe(koerper)} nur-lesen")
+                return await antwort(send, 200 if "result" in absage else 400,
+                                     json.dumps(absage, ensure_ascii=False).encode(), b"application/json")
+            if weiter != koerper:
+                koerper = weiter
+                scope = {**scope, "headers": [(k, v) for k, v in scope["headers"] if k != b"content-length"]
+                         + [(b"content-length", str(len(koerper)).encode())]}
         geliefert = False
 
         async def nochmal():
@@ -722,7 +835,7 @@ def mit_token(app):
 
 
 def main():
-    if len(TOKEN) < 32:
+    if len(TOKEN) < MIN_TOKEN:
         raise SystemExit("MCP_TOKEN fehlt oder ist kürzer als 32 Zeichen (z. B. openssl rand -hex 32)")
     app = mcp.streamable_http_app(
         stateless_http=True,
@@ -730,8 +843,10 @@ def main():
         host="0.0.0.0",
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
     )
+    liste = zugaenge()
+    print("Zugänge: " + ", ".join(f"{n} ({'schreiben' if w else 'lesen'})" for n, _, w in liste), flush=True)
     print(f"Unraid MCP {VERSION} auf Port {PORT}, Pfad /mcp, Zugriffsprotokoll {'an' if PROTOKOLL else 'aus'}", flush=True)
-    uvicorn.run(mit_token(app), host="0.0.0.0", port=PORT, log_level="warning", proxy_headers=True, forwarded_allow_ips="*")
+    uvicorn.run(mit_token(app, liste), host="0.0.0.0", port=PORT, log_level="warning", proxy_headers=True, forwarded_allow_ips="*")
 
 
 if __name__ == "__main__":

@@ -9,7 +9,7 @@ import server
 TOKEN = "t" * 40
 
 
-def anfrage(kopf=(), pfad="/mcp", koerper=(b"{}",), ziel=None):
+def anfrage(kopf=(), pfad="/mcp", koerper=(b"{}",), ziel=None, liste=None):
     """Eine HTTP-Anfrage durch die Hülle schicken. Ergebnis: Status, Kopfzeilen, Antwort und was die App bekam."""
     erhalten = []
 
@@ -28,7 +28,7 @@ def anfrage(kopf=(), pfad="/mcp", koerper=(b"{}",), ziel=None):
         gesendet.append(nachricht)
 
     scope = {"type": "http", "method": "POST", "path": pfad, "headers": list(kopf), "client": ("192.0.2.1", 1234)}
-    asyncio.run(server.mit_token(ziel or app)(scope, empfangen, senden))
+    asyncio.run(server.mit_token(ziel or app, liste)(scope, empfangen, senden))
     return gesendet[0]["status"], dict(gesendet[0]["headers"]), gesendet[1]["body"], erhalten
 
 
@@ -82,3 +82,77 @@ def test_protokoll_nennt_ziel_aber_keine_inhalte(capsys):
     assert "zugriff 401" in zeilen[1]
     assert "abgewiesen" in zeilen[1]
     assert not any(g in z for z in zeilen for g in ("streng-geheim", TOKEN, "falsches-token"))
+
+
+LESER, SCHREIBER = "l" * 40, "s" * 40
+LISTE = [("haupt", TOKEN, True), ("leser", LESER, False), ("schreiber", SCHREIBER, True)]
+
+
+def aufruf(token, koerper):
+    koerper = koerper if isinstance(koerper, bytes) else json.dumps(koerper).encode()
+    return anfrage([(b"authorization", f"Bearer {token}".encode()), (b"content-length", b"1")], koerper=(koerper,), liste=LISTE)
+
+
+def werkzeug(name, **argumente):
+    return {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": name, "arguments": argumente}}
+
+
+def test_weitere_zugaenge_kommen_aus_der_umgebung(capsys):
+    liste = server.zugaenge({
+        "MCP_TOKEN": TOKEN, "MCP_NAME": "erster", "MCP_TOKEN_NOTEBOOK": LESER, "MCP_TOKEN_PC": SCHREIBER,
+        "MCP_ROLLE_PC": " Schreiben ", "MCP_TOKEN_LEER": "", "MCP_TOKEN_KURZ": "x" * 31, "MCP_TOKEN_DOPPELT": TOKEN,
+        "MCP_TOKEN_ROLLE": "r" * 40, "MCP_ROLLE_ROLLE": "alles", "MCP_TOKEN_klein": "k" * 40})
+    assert liste == [("erster", TOKEN, True), ("notebook", LESER, False), ("pc", SCHREIBER, True)]
+    aus = capsys.readouterr().out
+    assert all(f"„{n}“ gilt nicht" in aus for n in ("kurz", "doppelt", "rolle"))
+    assert not any(t in aus for t in (TOKEN, LESER, SCHREIBER, "x" * 31, "r" * 40))
+
+
+def test_jedes_werkzeug_ist_eingeordnet():
+    """Ein neues Werkzeug muss hier bewusst einsortiert werden."""
+    alle = {t.name for t in asyncio.run(server.mcp.list_tools())}
+    aendernd = {"container_aktion", "datei_schreiben", "datei_ersetzen", "jobradar_stellen_anlegen", "jobradar_lauf_eintragen"}
+    assert alle == server.NUR_LESEN | aendernd and not server.NUR_LESEN & aendernd
+
+
+@pytest.mark.parametrize("name", ["container_aktion", "datei_schreiben", "datei_ersetzen", "jobradar_stellen_anlegen", "gibt_es_nicht"])
+def test_leser_erreicht_kein_aenderndes_werkzeug(name, capsys):
+    status, _, antwort, erhalten = aufruf(LESER, werkzeug(name, pfad="appdata/x"))
+    daten = json.loads(antwort)
+    assert (status, erhalten, daten["id"], daten["result"]["isError"]) == (200, [], 7, True)
+    assert f"gesperrt POST /mcp wer=leser von=192.0.2.1 werkzeug={name} pfad=appdata/x" in capsys.readouterr().out
+    for token in (TOKEN, SCHREIBER):
+        assert len(aufruf(token, werkzeug(name))[3]) == 1
+
+
+def test_leser_darf_lesen_und_das_protokoll_nennt_ihn(capsys):
+    anfragen = [werkzeug("datei_lesen", pfad="appdata/ä"), {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}]
+    for a in anfragen:
+        status, _, _, erhalten = aufruf(LESER, a)
+        assert status == 200 and json.loads(erhalten[0]) == a
+    assert "wer=leser" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("koerper", [
+    # Doppelte Schlüssel, auch verschachtelt und mit Umschreibung: Prüfung und Server könnten Verschiedenes lesen
+    b'{"method":"tools/call","method":"tools/list","params":{"name":"datei_schreiben"}}',
+    b'{"method":"tools/call","params":{"name":"datei_lesen","name":"datei_schreiben"}}',
+    b'{"method":"tools/call","params":{"name":"datei_lesen","n\\u0061me":"datei_schreiben"}}',
+    b'[{"method":"tools/call","params":{"name":"datei_schreiben"}}]', b"[]", b"{kaputt", b"\xff", b"null", b"[" * 100_000,
+], ids=range(9))
+def test_unklare_anfragen_eines_lesers_kommen_nicht_durch(koerper):
+    status, _, _, erhalten = aufruf(LESER, koerper)
+    assert (status, erhalten) == (400, [])
+
+
+def test_weitergereicht_wird_genau_das_gepruefte():
+    gesehen = {}
+
+    async def app(scope, receive, send):
+        gesehen.update(laenge=dict(scope["headers"])[b"content-length"], koerper=(await receive())["body"])
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+    anfrage([(b"authorization", f"Bearer {LESER}".encode()), (b"content-length", b"99")],
+            koerper=(b'{ "method" : "ping" }',), ziel=app, liste=LISTE)
+    assert gesehen == {"laenge": b"18", "koerper": b'{"method": "ping"}'}

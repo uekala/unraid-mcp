@@ -1,5 +1,15 @@
 # Änderungen
 
+## 0.6.0
+
+- Mehrere Zugänge mit eigenem Token: `MCP_TOKEN_<NAME>` legt einen weiteren an, `MCP_ROLLE_<NAME>` bestimmt, ob er
+  `lesen` (Standard) oder `schreiben` darf. Wer nur liest, erreicht kein Werkzeug, das etwas verändert. `MCP_TOKEN` gilt
+  weiter und darf alles; ohne neue Variablen ändert sich nichts.
+- Das Zugriffsprotokoll nennt den Zugang (`wer=<name>`), gesperrte Aufrufe stehen dort als `gesperrt`. `MCP_NAME` gibt
+  dem Hauptzugang einen Namen.
+- Neues Werkzeug `datei_ersetzen`: ändert eine Stelle in einer Textdatei. Pflegen mehrere dieselbe Datei, überschreiben
+  sie sich nicht mehr gegenseitig.
+
 ## 0.5.1
 
 - Mehr Dateien mit Zugangsdaten sind gesperrt: alles in Ordnern wie `secrets/`, `.ssh/` und `.tailscale_state/` (auf jeder
