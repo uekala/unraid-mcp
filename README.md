@@ -27,7 +27,7 @@ Keine freie Shell. Pfade beginnen mit der Wurzel: `appdata/filen-webdav/data/opt
 | Socket-Proxy | der MCP-Server sieht den Docker-Socket nicht selbst; der Proxy erlaubt nur Container ansehen, Protokolle, Statistik, starten, stoppen, neu starten – kein Anlegen, kein `kill`, kein `exec`, keine Images oder Volumes (eigene `deploy/haproxy.cfg.template`, siehe unten) |
 | Schreib-Freigabe | schreiben nur in den Ordnern aus `SCHREIBEN_ERLAUBT` (Standard: `filen-webdav`) |
 | Sperre | Ordner aus `GESPERRT` (Standard: `kassensturz,stichtag`) sind weder lesbar noch sichtbar |
-| Zugangsdaten-Dateien | `rclone.conf`, `.env`, `*.key`, `*.pem`, `secrets*` u. Ä. sind nie lesbar oder schreibbar |
+| Zugangsdaten-Dateien | `rclone.conf`, `*.env`, `*.key`, `*.pem`, `secrets*`, Passwort- und Token-Dateien u. Ä. samt Sicherungskopien sowie alles in Ordnern wie `secrets/`, `.ssh/` oder `.tailscale_state/` ist nie lesbar oder schreibbar (Vorlagen wie `.env.example` schon) |
 | Maskierung | Passwörter, Tokens und Schlüssel erscheinen als `***`: in `container_details`, in JSON-Dateien (nach Schlüsselnamen), in `.env`-, `.conf`- und `.yaml`-Zeilen (`SCHLUESSEL=Wert`), in Unraid-Vorlagen (`Mask="true"` oder geheimer Name) und – als JWT oder `Bearer …` – überall, auch in Protokollen. Beim Zurückschreiben von JSON bleibt der alte Wert; andere Dateien mit `***` werden nicht geschrieben |
 | Kopie | vor jedem Schreiben entsteht `<datei>.<JJJJMMTT-hhmmss>.bak` |
 | Zugriffsprotokoll | jede Anfrage an `/mcp` – auch abgewiesene – ergibt eine Zeile in `docker logs unraid-mcp`: Zeit, Status, Herkunft, Werkzeug und Ziel (`name`, `aktion`, `pfad`, `bereich`), nie Inhalte oder Tokens. Suchen z. B. mit `docker logs unraid-mcp 2>&1 \| grep 'zugriff 401'` |

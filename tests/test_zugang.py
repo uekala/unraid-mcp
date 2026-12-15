@@ -35,6 +35,7 @@ def anfrage(kopf=(), pfad="/mcp", koerper=(b"{}",), ziel=None):
 @pytest.mark.parametrize("wert", [
     None, b"", b"Bearer", b"Bearer ", b"Bearer falsch", b"Bearer " + b"t" * 39, b"Bearer " + b"t" * 41,
     b"bearer " + TOKEN.encode(), b"Basic " + TOKEN.encode(), TOKEN.encode(),
+    "Bearer ümläut".encode(), b"Bearer \xff\xfe",
 ])
 def test_ohne_gueltiges_token_kein_zugang(wert):
     status, kopf, antwort, erhalten = anfrage([] if wert is None else [(b"authorization", wert)])

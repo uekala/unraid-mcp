@@ -47,7 +47,15 @@ def _liste(name, standard):
 SCHREIBEN = _liste("SCHREIBEN_ERLAUBT", "filen-webdav")
 GESPERRT = _liste("GESPERRT", "kassensturz,stichtag")
 # Dateien mit Zugangsdaten, die nie gelesen oder geschrieben werden (auch nicht maskiert)
-GEHEIME_DATEI = re.compile(r"(^\.env$|^rclone\.conf$|\.(key|pem|p12|pfx|kdbx)$|^secrets?\b|^id_(rsa|ed25519))", re.IGNORECASE)
+GEHEIME_DATEI = re.compile(
+    r"(\.env$|^\.env\b|^rclone\.conf$|\.(key|pem|p12|pfx|jks|keystore|kdbx)$|^secrets?\b|^id_(rsa|ed25519)"
+    r"|^\.?(auth|credentials?|tokens?)(\.(json|txt))?$"
+    r"|^\.?[^.]*pass(word|wort|wd)[^.]*(\.txt)?$|^tailscaled\.state)", re.IGNORECASE)
+# Ordner, deren Inhalt als Zugangsdaten gilt – auf jeder Ebene
+GEHEIMER_ORDNER = re.compile(r"^\.?(secrets?|credentials?|ssh|gnupg|tailscale([_-]?state)?)$", re.IGNORECASE)
+# Vorlagen ohne echte Werte bleiben lesbar; Sicherungskopien sind so geheim wie ihr Original
+_BEISPIEL = re.compile(r"\.(example|beispiel|sample|template)$", re.IGNORECASE)
+_KOPIE = re.compile(r"(\.\d{8}-\d{6})?\.(bak|old|orig|save)$|~$", re.IGNORECASE)
 # Container, die dieser Server nie stoppt
 GESCHUETZT = _liste("GESCHUETZT", "unraid-mcp,unraid-mcp-docker")
 GEHEIM = re.compile(r"(pass|token|secret|key|pwd|credential)", re.IGNORECASE)
@@ -169,6 +177,13 @@ def masken_zurueck(neu, alt):
     return neu
 
 
+def geheime_datei(name):
+    """Enthält eine Datei dieses Namens Zugangsdaten? Kopien (.bak, .old …) zählen wie das Original."""
+    while (ohne := _KOPIE.sub("", name)) != name:
+        name = ohne
+    return bool(GEHEIME_DATEI.search(name)) and not _BEISPIEL.search(name)
+
+
 def aufloesen(pfad, schreiben=False):
     """'appdata/filen-webdav/data/options.json' -> echter Pfad, nur innerhalb der Wurzel."""
     teile = pfad.strip().strip("/").split("/", 1)
@@ -191,8 +206,9 @@ def aufloesen(pfad, schreiben=False):
         if schreiben and oben not in SCHREIBEN:
             erlaubt = ", ".join(sorted(SCHREIBEN)) or "keine"
             raise Fehler(f"Schreiben nur unter appdata/{{{erlaubt}}} erlaubt")
-    if GEHEIME_DATEI.search(os.path.basename(ziel)):
-        raise Fehler("Datei enthält Zugangsdaten und ist gesperrt")
+    teile_rel = [] if ziel == basis else os.path.relpath(ziel, basis).split(os.sep)
+    if any(GEHEIMER_ORDNER.search(t) for t in teile_rel) or (teile_rel and geheime_datei(teile_rel[-1])):
+        raise Fehler("Pfad enthält Zugangsdaten und ist gesperrt")
     return ziel
 
 
@@ -367,6 +383,7 @@ def ordner_inhalt(pfad: str = "appdata", tiefe: int = 1) -> str:
                 zeilen.append(f"{vor}{d}  {st.st_size} B  {dt.datetime.fromtimestamp(st.st_mtime):%Y-%m-%d %H:%M}")
             except OSError:
                 zeilen.append(f"{vor}{d}  (nicht lesbar)")
+        ordner[:] = [o for o in ordner if not GEHEIMER_ORDNER.search(o)]
         if len(zeilen) > 2000:
             zeilen.append("… (gekürzt)")
             break
@@ -657,8 +674,9 @@ def mit_token(app):
         kopf = dict(scope.get("headers") or [])
         anfrage = f"{_sauber(scope.get('method'), 10)} {_sauber(scope.get('path'), 60)}"
         herkunft = _herkunft(scope, kopf)
-        auth = kopf.get(b"authorization", b"").decode(errors="replace")
-        if not auth.startswith("Bearer ") or not hmac.compare_digest(auth[7:].strip(), TOKEN):
+        # Bytes vergleichen: compare_digest lehnt Text mit Umlauten u. Ä. mit einem Fehler ab
+        auth = kopf.get(b"authorization", b"")
+        if not auth.startswith(b"Bearer ") or not hmac.compare_digest(auth[7:].strip(), TOKEN.encode()):
             _protokoll(f"401 {anfrage} {herkunft} abgewiesen")
             return await antwort(send, 401, b'{"error":"unauthorized"}', b"application/json",
                                  [(b"www-authenticate", b"Bearer")])

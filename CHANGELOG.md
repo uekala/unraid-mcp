@@ -1,5 +1,14 @@
 # Änderungen
 
+## 0.5.1
+
+- Mehr Dateien mit Zugangsdaten sind gesperrt: alles in Ordnern wie `secrets/`, `.ssh/` und `.tailscale_state/` (auf jeder
+  Ebene), alle `*.env`, Passwort-, Token- und Anmeldedateien sowie Sicherungskopien davon (`.bak`, `.old` …). Bisher
+  zählte nur der Name der Datei selbst; der Inhalt solcher Ordner war lesbar. Vorlagen wie `.env.example` bleiben lesbar.
+- `ordner_inhalt` zeigt solche Ordner, aber nicht mehr, was darin liegt.
+- Ein Token mit Sonderzeichen ergibt 401 statt eines Serverfehlers.
+- Tests für Pfadsperren, Maskierung, Containersteuerung und Token-Prüfung, sie laufen bei jedem Push.
+
 ## 0.5.0
 
 - `container_details` maskiert die Werte von Umgebungsvariablen jetzt grundsätzlich. Im Klartext erscheinen nur

@@ -63,7 +63,9 @@ def test_gesperrte_ordner_fehlen_in_der_liste(freigabe):
 
 @pytest.mark.parametrize("datei", [
     ".env", "rclone.conf", "RCLONE.CONF", "server.key", "zertifikat.pem", "app.p12", "app.pfx", "tresor.kdbx",
-    "secrets.yaml", "secret.txt", "id_rsa", "id_ed25519",
+    "secrets.yaml", "secret.txt", "id_rsa", "id_ed25519", "dienst.env", ".env.local", ".vnc-password", "passwort.txt",
+    "token.json", "auth.json", ".credentials.json", "upload.jks", "tailscaled.state",
+    ".env.20261212-102402.bak", "dienst.env.bak", "rclone.conf.20261212-102402.bak", "server.key.old", ".env.bak.old", ".env~",
 ])
 def test_dateien_mit_zugangsdaten(freigabe, datei):
     ziel = freigabe / "appdata" / "filen-webdav" / datei
@@ -73,6 +75,32 @@ def test_dateien_mit_zugangsdaten(freigabe, datei):
     with pytest.raises(server.Fehler, match="Zugangsdaten"):
         server.datei_schreiben(f"appdata/filen-webdav/{datei}", "neu")
     assert ziel.read_text() == "streng-geheim"
+
+
+@pytest.mark.parametrize("ordner", ["secrets", "Secret", ".ssh", ".tailscale_state", "credentials", "unter/secrets/tief"])
+def test_ordner_mit_zugangsdaten(freigabe, ordner):
+    ziel = freigabe / "appdata" / "filen-webdav" / ordner
+    ziel.mkdir(parents=True)
+    (ziel / "zugang.txt").write_text("streng-geheim")
+    pfad = f"appdata/filen-webdav/{ordner}"
+    with pytest.raises(server.Fehler, match="Zugangsdaten"):
+        server.datei_lesen(f"{pfad}/zugang.txt")
+    with pytest.raises(server.Fehler, match="Zugangsdaten"):
+        server.datei_schreiben(f"{pfad}/neu.txt", "neu")
+    with pytest.raises(server.Fehler, match="Zugangsdaten"):
+        server.ordner_inhalt(pfad)
+    liste = server.ordner_inhalt("appdata/filen-webdav", 4)
+    assert f"{ordner.split('/')[0]}/" in liste
+    assert "zugang.txt" not in liste
+
+
+@pytest.mark.parametrize("datei", [
+    ".env.example", "dienst.env.example", "options.json", "docker-compose.yml", "haproxy.cfg.template", "environment.md",
+    "AUFGABEN.md.20261214-225836.bak", "ha-mcp-geheimnisse.sh", "tokens.css", "authentik.yaml", "keyboard.conf",
+])
+def test_gewoehnliche_dateien_bleiben_lesbar(freigabe, datei):
+    (freigabe / "appdata" / "filen-webdav" / datei).write_text("{}")
+    assert server.datei_lesen(f"appdata/filen-webdav/{datei}") == "{}"
 
 
 def test_schreiben_nur_in_freigegebenen_ordnern(freigabe):
