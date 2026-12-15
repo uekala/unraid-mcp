@@ -1,0 +1,119 @@
+"""Pfadsperren: Was liegt außerhalb der Freigabe, was ist gesperrt, was ist nur lesbar?"""
+
+import json
+import re
+
+import pytest
+import server
+
+
+@pytest.mark.parametrize("pfad", [
+    "", "/", "etc/passwd", "/etc/passwd", "boot/config",
+    "appdata/../draussen.txt", "appdata/filen-webdav/../../draussen.txt", "appdata/../../../../etc/passwd",
+    "appdata//kassensturz/notiz.txt", "vorlagen/../draussen.txt", "vorlagen/../appdata/kassensturz/notiz.txt",
+])
+def test_ausserhalb_der_freigabe(freigabe, pfad):
+    with pytest.raises(server.Fehler):
+        server.datei_lesen(pfad)
+
+
+def test_ordner_mit_gleichem_anfang_gehoert_nicht_dazu(freigabe):
+    (freigabe / "appdata-alt").mkdir()
+    (freigabe / "appdata-alt" / "x.txt").write_text("x")
+    with pytest.raises(server.Fehler, match="außerhalb"):
+        server.datei_lesen("appdata/../appdata-alt/x.txt")
+
+
+def test_verknuepfung_fuehrt_nicht_hinaus(freigabe):
+    offen = freigabe / "appdata" / "filen-webdav"
+    (offen / "raus.txt").symlink_to(freigabe / "draussen.txt")
+    (offen / "raus").symlink_to(freigabe)
+    for pfad in ("raus.txt", "raus/draussen.txt"):
+        with pytest.raises(server.Fehler, match="außerhalb"):
+            server.datei_lesen(f"appdata/filen-webdav/{pfad}")
+        with pytest.raises(server.Fehler, match="außerhalb"):
+            server.datei_schreiben(f"appdata/filen-webdav/{pfad}", "neu")
+    assert (freigabe / "draussen.txt").read_text() == "nicht freigegeben"
+
+
+@pytest.mark.parametrize("ordner", ["kassensturz", "stichtag"])
+def test_gesperrte_ordner(freigabe, ordner):
+    for pfad in (f"appdata/{ordner}/notiz.txt", f"appdata/filen-webdav/../{ordner}/notiz.txt"):
+        with pytest.raises(server.Fehler, match="gesperrt"):
+            server.datei_lesen(pfad)
+        with pytest.raises(server.Fehler, match="gesperrt"):
+            server.datei_schreiben(pfad, "neu")
+    with pytest.raises(server.Fehler, match="gesperrt"):
+        server.ordner_inhalt(f"appdata/{ordner}")
+
+
+def test_verknuepfung_in_gesperrten_ordner(freigabe):
+    (freigabe / "appdata" / "filen-webdav" / "kasse").symlink_to(freigabe / "appdata" / "kassensturz")
+    with pytest.raises(server.Fehler, match="gesperrt"):
+        server.datei_lesen("appdata/filen-webdav/kasse/notiz.txt")
+
+
+def test_gesperrte_ordner_fehlen_in_der_liste(freigabe):
+    for tiefe in (1, 2, 4):
+        liste = server.ordner_inhalt("appdata", tiefe)
+        assert "filen-webdav/" in liste
+        assert "kassensturz" not in liste
+        assert "stichtag" not in liste
+
+
+@pytest.mark.parametrize("datei", [
+    ".env", "rclone.conf", "RCLONE.CONF", "server.key", "zertifikat.pem", "app.p12", "app.pfx", "tresor.kdbx",
+    "secrets.yaml", "secret.txt", "id_rsa", "id_ed25519",
+])
+def test_dateien_mit_zugangsdaten(freigabe, datei):
+    ziel = freigabe / "appdata" / "filen-webdav" / datei
+    ziel.write_text("streng-geheim")
+    with pytest.raises(server.Fehler, match="Zugangsdaten"):
+        server.datei_lesen(f"appdata/filen-webdav/{datei}")
+    with pytest.raises(server.Fehler, match="Zugangsdaten"):
+        server.datei_schreiben(f"appdata/filen-webdav/{datei}", "neu")
+    assert ziel.read_text() == "streng-geheim"
+
+
+def test_schreiben_nur_in_freigegebenen_ordnern(freigabe):
+    assert server.datei_lesen("appdata/jobradar/notiz.txt") == "Inhalt jobradar\n"
+    for pfad in ("appdata/jobradar/notiz.txt", "appdata/neu/datei.txt", "appdata/datei.txt",
+                 "appdata/filen-webdav/../jobradar/notiz.txt"):
+        with pytest.raises(server.Fehler, match="Schreiben nur"):
+            server.datei_schreiben(pfad, "neu")
+    with pytest.raises(server.Fehler, match="nur lesbar"):
+        server.datei_schreiben("vorlagen/my-beispiel.xml", "neu")
+    assert not (freigabe / "appdata" / "neu").exists()
+
+
+def test_schreiben_legt_kopie_an(freigabe):
+    ordner = freigabe / "appdata" / "filen-webdav"
+    (ordner / "notiz.txt").chmod(0o640)
+    meldung = server.datei_schreiben("appdata/filen-webdav/notiz.txt", "neu\n")
+    kopie = ordner / re.search(r"Kopie: (\S+)\)?$", meldung).group(1)
+    assert kopie.read_text() == "Inhalt filen-webdav\n"
+    assert (ordner / "notiz.txt").read_text() == "neu\n"
+    assert (ordner / "notiz.txt").stat().st_mode & 0o777 == 0o640
+    assert not list(ordner.glob(".unraid-mcp-*"))
+
+
+def test_schreiben_legt_neue_datei_samt_ordner_an(freigabe):
+    meldung = server.datei_schreiben("appdata/filen-webdav/unter/neu.txt", "äöü")
+    assert "Kopie" not in meldung
+    assert (freigabe / "appdata" / "filen-webdav" / "unter" / "neu.txt").read_text(encoding="utf-8") == "äöü"
+
+
+def test_ungueltiges_json_laesst_die_datei_unveraendert(freigabe):
+    ziel = freigabe / "appdata" / "filen-webdav" / "options.json"
+    ziel.write_text(json.dumps({"a": 1}))
+    with pytest.raises(server.Fehler, match="Ungültiges JSON"):
+        server.datei_schreiben("appdata/filen-webdav/options.json", "{kaputt")
+    assert json.loads(ziel.read_text()) == {"a": 1}
+
+
+def test_zu_grosse_dateien(freigabe, monkeypatch):
+    monkeypatch.setattr(server, "MAX_LESEN", 10)
+    with pytest.raises(server.Fehler, match="größer"):
+        server.datei_lesen("appdata/filen-webdav/notiz.txt")
+    with pytest.raises(server.Fehler, match="größer"):
+        server.datei_schreiben("appdata/filen-webdav/neu.txt", "x" * 11)
