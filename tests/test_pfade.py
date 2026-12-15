@@ -145,3 +145,34 @@ def test_zu_grosse_dateien(freigabe, monkeypatch):
         server.datei_lesen("appdata/filen-webdav/notiz.txt")
     with pytest.raises(server.Fehler, match="größer"):
         server.datei_schreiben("appdata/filen-webdav/neu.txt", "x" * 11)
+
+
+def test_ersetzen_aendert_nur_die_eine_stelle(freigabe):
+    datei = freigabe / "appdata" / "filen-webdav" / "tafel.md"
+    datei.write_bytes(b"| A | offen |\r\n| B | offen |\r\n")
+    meldung = server.datei_ersetzen("appdata/filen-webdav/tafel.md", "| A | offen |", "| A | fertig |")
+    assert datei.read_bytes() == b"| A | fertig |\r\n| B | offen |\r\n"
+    assert "Kopie:" in meldung
+    for alt in ("| A | offen |", "offen |\r\n| C", "|", ""):
+        with pytest.raises(server.Fehler):
+            server.datei_ersetzen("appdata/filen-webdav/tafel.md", alt, "x")
+
+
+def test_ersetzen_achtet_dieselben_sperren(freigabe):
+    for pfad in ("appdata/kassensturz/notiz.txt", "appdata/jobradar/notiz.txt", "vorlagen/x.txt", "appdata/filen-webdav/../jobradar/notiz.txt"):
+        with pytest.raises(server.Fehler):
+            server.datei_ersetzen(pfad, "Inhalt", "x")
+
+
+def test_ersetzen_verraet_kein_geheimnis(freigabe):
+    """Richtig und falsch geraten gibt dieselbe Antwort."""
+    datei = freigabe / "appdata" / "filen-webdav" / "dienst.conf"
+    datei.write_text("port=1\nAPI_TOKEN=abc123\n", encoding="utf-8")
+    texte = set()
+    for alt in ("abc", "xyz", "API_TOKEN=a", "API_TOKEN=x"):
+        with pytest.raises(server.Fehler) as fehler:
+            server.datei_ersetzen("appdata/filen-webdav/dienst.conf", alt, "y")
+        texte.add(str(fehler.value))
+    assert len(texte) == 1
+    server.datei_ersetzen("appdata/filen-webdav/dienst.conf", "port=1", "port=2")
+    assert datei.read_text(encoding="utf-8") == "port=2\nAPI_TOKEN=abc123\n"

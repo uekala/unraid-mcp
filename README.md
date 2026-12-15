@@ -13,6 +13,7 @@ eigener Connector in Claude. Läuft als Docker-Container auf Unraid.
 | `system_status` | Laufzeit, Last, RAM, Docker-Übersicht, Platz |
 | `ordner_inhalt` | Dateien unter `appdata` bzw. `vorlagen` |
 | `datei_lesen` / `datei_schreiben` | Textdateien unter `appdata` (schreiben nur in freigegebenen Ordnern) und `vorlagen` (nur lesen) |
+| `datei_ersetzen` | eine Stelle in einer Textdatei ändern; fremde Änderungen an anderen Stellen bleiben erhalten |
 | `jobradar_lesen` | Profil, Regeln, Quellen, Stellen, Suchläufe oder Übersicht eines [Jobradar](https://github.com/uekala/jobradar)-Containers |
 | `jobradar_stellen_anlegen` | bis zu 30 neue Stellen speichern; bekannte URL oder gleicher Titel beim gleichen Arbeitgeber gilt als Dublette |
 | `jobradar_lauf_eintragen` | abgeschlossenen Suchlauf mit Treffern, neuen Stellen und Hinweis vermerken |
@@ -24,13 +25,14 @@ Keine freie Shell. Pfade beginnen mit der Wurzel: `appdata/filen-webdav/data/opt
 | Schicht | Wirkung |
 |---|---|
 | Bearer-Token | ohne `Authorization: Bearer <MCP_TOKEN>` antwortet der Server mit 401 (offen ist nur `/gesund`) |
+| Rollen | weitere Zugänge mit eigenem Token lesen nur, solange sie nicht ausdrücklich schreiben dürfen (siehe *Mehrere Zugänge*) |
 | Socket-Proxy | der MCP-Server sieht den Docker-Socket nicht selbst; der Proxy erlaubt nur Container ansehen, Protokolle, Statistik, starten, stoppen, neu starten – kein Anlegen, kein `kill`, kein `exec`, keine Images oder Volumes (eigene `deploy/haproxy.cfg.template`, siehe unten) |
 | Schreib-Freigabe | schreiben nur in den Ordnern aus `SCHREIBEN_ERLAUBT` (Standard: `filen-webdav`) |
 | Sperre | Ordner aus `GESPERRT` (Standard: `kassensturz,stichtag`) sind weder lesbar noch sichtbar |
 | Zugangsdaten-Dateien | `rclone.conf`, `*.env`, `*.key`, `*.pem`, `secrets*`, Passwort- und Token-Dateien u. Ä. samt Sicherungskopien sowie alles in Ordnern wie `secrets/`, `.ssh/` oder `.tailscale_state/` ist nie lesbar oder schreibbar (Vorlagen wie `.env.example` schon) |
 | Maskierung | Passwörter, Tokens und Schlüssel erscheinen als `***`: in `container_details`, in JSON-Dateien (nach Schlüsselnamen), in `.env`-, `.conf`- und `.yaml`-Zeilen (`SCHLUESSEL=Wert`), in Unraid-Vorlagen (`Mask="true"` oder geheimer Name) und – als JWT oder `Bearer …` – überall, auch in Protokollen. Beim Zurückschreiben von JSON bleibt der alte Wert; andere Dateien mit `***` werden nicht geschrieben |
 | Kopie | vor jedem Schreiben entsteht `<datei>.<JJJJMMTT-hhmmss>.bak` |
-| Zugriffsprotokoll | jede Anfrage an `/mcp` – auch abgewiesene – ergibt eine Zeile in `docker logs unraid-mcp`: Zeit, Status, Herkunft, Werkzeug und Ziel (`name`, `aktion`, `pfad`, `bereich`), nie Inhalte oder Tokens. Suchen z. B. mit `docker logs unraid-mcp 2>&1 \| grep 'zugriff 401'` |
+| Zugriffsprotokoll | jede Anfrage an `/mcp` – auch abgewiesene – ergibt eine Zeile in `docker logs unraid-mcp`: Zeit, Status, Zugang (`wer=…`), Herkunft, Werkzeug und Ziel (`name`, `aktion`, `pfad`, `bereich`), nie Inhalte oder Tokens. Suchen z. B. mit `docker logs unraid-mcp 2>&1 \| grep 'zugriff 401'` |
 
 Der Token bleibt trotzdem der Schlüssel zu allen Containern: nur in Unraid und im Connector hinterlegen, bei Verdacht
 neu erzeugen.
@@ -89,6 +91,19 @@ Funnel muss in den Tailscale-Zugriffsregeln (`nodeAttrs`, Attribut `funnel`) fü
 | URL | `https://<host>.<tailnet>.ts.net/mcp` |
 | Request header | `Authorization` = `Bearer <Token>` |
 
+## Mehrere Zugänge
+
+Jedes Programm bekommt besser sein eigenes Token: Dann steht im Protokoll, wer etwas getan hat, und ein Zugang lässt
+sich einzeln sperren. Für einen Zugang `notebook` im Container eintragen:
+
+| Variable | Wert |
+|---|---|
+| `MCP_TOKEN_NOTEBOOK` | eigenes Token, zum Beispiel aus `openssl rand -hex 32` |
+| `MCP_ROLLE_NOTEBOOK` | `lesen` (Standard) oder `schreiben` |
+
+`schreiben` erlaubt dasselbe wie `MCP_TOKEN`, in denselben freigegebenen und gesperrten Ordnern. Beim Start nennt das
+Protokoll alle Zugänge mit ihrer Rolle. Zum Sperren die Variable löschen.
+
 ## Jobradar
 
 Die Jobradar-Werkzeuge sprechen die REST-API eines Jobradar-Containers auf demselben Server an. Ohne weitere
@@ -103,6 +118,9 @@ löschen und keine Einstellungen ändern.
 | Variable | Bedeutung | Standard |
 |---|---|---|
 | `MCP_TOKEN` | Bearer-Token, mindestens 32 Zeichen | – (Pflicht) |
+| `MCP_NAME` | Name des Hauptzugangs im Protokoll | `haupt` |
+| `MCP_TOKEN_<NAME>` | Token eines weiteren Zugangs, mindestens 32 Zeichen | – |
+| `MCP_ROLLE_<NAME>` | `lesen` oder `schreiben` | `lesen` |
 | `PORT` | Port im Container | `8765` |
 | `DOCKER_HOST` | Adresse des Socket-Proxys | `tcp://unraid-mcp-docker:2375` (Compose) |
 | `SCHREIBEN_ERLAUBT` | Ordner unter appdata, die geändert werden dürfen | `filen-webdav` |
