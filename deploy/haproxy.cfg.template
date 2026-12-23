@@ -1,4 +1,4 @@
-# haproxy-Vorlage für den Socket-Proxy (tecnativa/docker-socket-proxy), nur eine Zeile geändert – siehe
+# haproxy-Vorlage für den Socket-Proxy (tecnativa/docker-socket-proxy), drei Stellen geändert – siehe
 # „Angepasst für unraid-mcp“. Wird in den Proxy-Container nach /usr/local/etc/haproxy/haproxy.cfg.template gelegt.
 global
     log stdout format raw daemon "${LOG_LEVEL}"
@@ -48,10 +48,12 @@ backend docker-events
 frontend dockerfrontend
     bind ${BIND_CONFIG}
     # Angepasst für unraid-mcp: Im Original sperrt diese Zeile mit POST=0 jedes POST, also auch start/stop/restart.
-    # Mit POST=1 wäre dagegen auch containers/create offen. Deshalb: lesen (GET/HEAD) wie gehabt, POST nur für
+    # Mit POST=1 wäre dagegen auch containers/create offen. Deshalb: lesen (GET/HEAD) siehe unten, POST nur für
     # start, stop und restart eines Containers. Kein kill, kein create, kein exec, kein DELETE.
     acl container_aktion path,url_dec -m reg -i ^(/v[\d\.]+)?/containers/[a-zA-Z0-9_.-]+/((start)|(stop)|(restart))$
     http-request deny unless METH_GET || { method POST } container_aktion
+    # Die Freigaben unten prüfen zum Teil nur den Anfang des Pfads: „/info/../containers/…“ gar nicht erst durchlassen.
+    http-request deny if { path,url_dec -m reg (^|/)\.\.(/|$) }
 
     # Allowed endpoints
     http-request allow if { path,url_dec -m reg -i ^(/v[\d\.]+)?/containers/[a-zA-Z0-9_.-]+/((stop)|(restart)|(kill)) } { env(ALLOW_RESTARTS) -m bool }
@@ -63,7 +65,9 @@ frontend dockerfrontend
     http-request allow if { path,url_dec -m reg -i ^(/v[\d\.]+)?/build } { env(BUILD) -m bool }
     http-request allow if { path,url_dec -m reg -i ^(/v[\d\.]+)?/commit } { env(COMMIT) -m bool }
     http-request allow if { path,url_dec -m reg -i ^(/v[\d\.]+)?/configs } { env(CONFIGS) -m bool }
-    http-request allow if { path,url_dec -m reg -i ^(/v[\d\.]+)?/containers } { env(CONTAINERS) -m bool }
+    # Angepasst für unraid-mcp: Das Original gibt mit CONTAINERS=1 alles unter /containers frei, auch archive und export
+    # (Dateien aus jedem Container), attach und top. Gebraucht werden nur Liste, Einstellungen, Protokoll und Statistik.
+    http-request allow if { path,url_dec -m reg -i ^(/v[\d\.]+)?/containers/(json|[a-zA-Z0-9_.-]+/(json|logs|stats))$ } { env(CONTAINERS) -m bool }
     http-request allow if { path,url_dec -m reg -i ^(/v[\d\.]+)?/distribution } { env(DISTRIBUTION) -m bool }
     http-request allow if { path,url_dec -m reg -i ^(/v[\d\.]+)?/events } { env(EVENTS) -m bool }
     http-request allow if { path,url_dec -m reg -i ^(/v[\d\.]+)?/exec } { env(EXEC) -m bool }
