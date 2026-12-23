@@ -182,7 +182,7 @@ def test_zustand_nennt_nur_haengende_container(behaelter, frisch):
     server._ZUSTAND["bis"] = 0.0
     behaelter["beispiel"].attrs["State"]["Health"]["Status"] = "unhealthy"
     behaelter["unraid-mcp"].attrs["State"] = {"Status": "restarting"}
-    behaelter["unraid-mcp-docker"].attrs["State"] = {"Status": "exited"}
+    behaelter["unraid-mcp-docker"].attrs["State"] = {"Status": "exited", "Health": {"Status": "unhealthy"}}
     status, text = zustand()
     assert status == 200 and '<p id="anzahl">2</p><p id="namen">beispiel, unraid-mcp</p>' in text
 

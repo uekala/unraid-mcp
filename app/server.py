@@ -704,7 +704,9 @@ def auffaellige_container():
     aus = []
     for c in dk().containers.list(all=True):
         st = c.attrs.get("State", {})
-        if (st.get("Health") or {}).get("Status") == "unhealthy" or st.get("Status") in ("restarting", "paused", "dead"):
+        # Docker behält den letzten Gesundheitsstand auch nach dem Stoppen, deshalb zählt er nur bei laufenden.
+        krank = st.get("Status") == "running" and (st.get("Health") or {}).get("Status") == "unhealthy"
+        if krank or st.get("Status") in ("restarting", "paused", "dead"):
             aus.append(c.name)
     return sorted(aus)
 

@@ -1,5 +1,10 @@
 # Änderungen
 
+## 0.7.2
+
+- `/zustand`: Ein gestoppter Container zählt nicht mehr als hängend, auch wenn seine letzte Gesundheitsprüfung vor dem
+  Stoppen gescheitert war.
+
 ## 0.7.1
 
 - Socket-Proxy (`deploy/haproxy.cfg.template`): Lesen ist auf Liste, Einstellungen, Protokoll und Statistik der Container
