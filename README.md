@@ -24,7 +24,7 @@ Keine freie Shell. Pfade beginnen mit der Wurzel: `appdata/filen-webdav/data/opt
 
 | Schicht | Wirkung |
 |---|---|
-| Bearer-Token | ohne `Authorization: Bearer <MCP_TOKEN>` antwortet der Server mit 401 (offen ist nur `/gesund`) |
+| Bearer-Token | ohne `Authorization: Bearer <MCP_TOKEN>` antwortet der Server mit 401 (offen sind nur `/gesund` und, allein für direkte Anfragen aus dem Heimnetz, `/zustand` mit den Namen hängender Container) |
 | Rollen | weitere Zugänge mit eigenem Token lesen nur, solange sie nicht ausdrücklich schreiben dürfen (siehe *Mehrere Zugänge*) |
 | Socket-Proxy | der MCP-Server sieht den Docker-Socket nicht selbst; der Proxy erlaubt nur Container ansehen, Protokolle, Statistik, starten, stoppen, neu starten – kein Anlegen, kein `kill`, kein `exec`, keine Images oder Volumes (eigene `deploy/haproxy.cfg.template`, siehe unten) |
 | Schreib-Freigabe | schreiben nur in den Ordnern aus `SCHREIBEN_ERLAUBT` (Standard: `filen-webdav`) |

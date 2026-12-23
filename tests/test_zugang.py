@@ -156,3 +156,50 @@ def test_weitergereicht_wird_genau_das_gepruefte():
     anfrage([(b"authorization", f"Bearer {LESER}".encode()), (b"content-length", b"99")],
             koerper=(b'{ "method" : "ping" }',), ziel=app, liste=LISTE)
     assert gesehen == {"laenge": b"18", "koerper": b'{"method": "ping"}'}
+
+
+def zustand(kopf=(), ip="192.168.1.5", methode="GET"):
+    gesendet = []
+
+    async def app(scope, receive, send):
+        pytest.fail("darf nicht bis zur App kommen")
+
+    async def senden(nachricht):
+        gesendet.append(nachricht)
+
+    scope = {"type": "http", "method": methode, "path": "/zustand", "headers": list(kopf), "client": (ip, 1234)}
+    asyncio.run(server.mit_token(app)(scope, None, senden))
+    return gesendet[0]["status"], gesendet[1]["body"].decode()
+
+
+@pytest.fixture
+def frisch(monkeypatch):
+    monkeypatch.setattr(server, "_ZUSTAND", {"bis": 0.0, "namen": []})
+
+
+def test_zustand_nennt_nur_haengende_container(behaelter, frisch):
+    assert '<p id="anzahl">0</p><p id="namen">keine</p>' in zustand()[1]
+    server._ZUSTAND["bis"] = 0.0
+    behaelter["beispiel"].attrs["State"]["Health"]["Status"] = "unhealthy"
+    behaelter["unraid-mcp"].attrs["State"] = {"Status": "restarting"}
+    behaelter["unraid-mcp-docker"].attrs["State"] = {"Status": "exited"}
+    status, text = zustand()
+    assert status == 200 and '<p id="anzahl">2</p><p id="namen">beispiel, unraid-mcp</p>' in text
+
+
+@pytest.mark.parametrize("kopf, ip, methode", [
+    ([(b"tailscale-funnel-request", b"?1")], "192.168.1.5", "GET"),
+    ([(b"tailscale-user-login", b"a@example.org")], "192.168.1.5", "GET"),
+    ([(b"x-forwarded-for", b"192.168.1.5")], "192.168.1.5", "GET"),
+    ([], "8.8.8.8", "GET"), ([], "?", "GET"), ([], "192.168.1.5", "POST"),
+])
+def test_zustand_nur_direkt_aus_dem_heimnetz(behaelter, frisch, kopf, ip, methode):
+    status, text = zustand(kopf, ip, methode)
+    assert status == 401 and "beispiel" not in text
+
+
+def test_zustand_ohne_docker(monkeypatch, frisch):
+    def kaputt():
+        raise server.docker.errors.DockerException("weg")
+    monkeypatch.setattr(server, "dk", kaputt)
+    assert zustand()[0] == 503

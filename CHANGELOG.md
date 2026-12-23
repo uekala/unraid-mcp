@@ -1,5 +1,11 @@
 # Änderungen
 
+## 0.7.0
+
+- Neue Seite `/zustand` für Home Assistant: Anzahl und Namen der Container, die hängen (Gesundheitsprüfung gescheitert,
+  Neustart-Schleife, angehalten). Sie braucht kein Token, antwortet aber nur auf direkte Anfragen aus dem Heimnetz;
+  über Tailscale Funnel oder einen Proxy bleibt es bei 401.
+
 ## 0.6.0
 
 - Mehrere Zugänge mit eigenem Token: `MCP_TOKEN_<NAME>` legt einen weiteren an, `MCP_ROLLE_<NAME>` bestimmt, ob er
