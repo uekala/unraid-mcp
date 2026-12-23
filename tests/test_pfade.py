@@ -180,6 +180,7 @@ def test_ersetzen_verraet_kein_geheimnis(freigabe):
 
 @pytest.mark.parametrize("name", [
     "sicherung.sh", "neu/tief/wache.SH", "docker-compose.yml", "docker-compose.override.yaml", "compose.yaml",
+    "Dockerfile", "helfer/Dockerfile.neu", "server.mjs", "runner.cjs", "app.js", "werkzeug.py", "package.json",
 ])
 def test_skripte_sind_nur_lesbar(freigabe, name):
     """Skripte und Compose-Dateien startet root: Sie dürfen weder geändert noch angelegt werden."""
@@ -209,3 +210,25 @@ def test_nur_lesbar_laesst_sich_abschalten(freigabe, monkeypatch):
     monkeypatch.setattr(server, "NUR_LESBAR", set())
     server.datei_schreiben("appdata/filen-webdav/wache.sh", "echo neu\n")
     assert (freigabe / "appdata" / "filen-webdav" / "wache.sh").read_text() == "echo neu\n"
+
+
+def test_skript_ohne_endung_ist_nur_lesbar(freigabe):
+    """Erkennbar an der ersten Zeile: weder ändern noch anlegen, auch nicht durch harmlosen Inhalt ersetzen."""
+    offen = freigabe / "appdata" / "filen-webdav"
+    (offen / "anmelden").write_text("#!/bin/bash\necho alt\n")
+    for schreiben in (
+        lambda: server.datei_schreiben("appdata/filen-webdav/anmelden", "harmlos"),
+        lambda: server.datei_ersetzen("appdata/filen-webdav/anmelden", "alt", "neu"),
+        lambda: server.datei_schreiben("appdata/filen-webdav/neu", "#!/bin/sh\nid\n"),
+        lambda: server.datei_schreiben("appdata/filen-webdav/notiz.txt", "#!/usr/bin/env python3\n"),
+    ):
+        with pytest.raises(server.Fehler, match="nur lesbar"):
+            schreiben()
+    assert (offen / "anmelden").read_text() == "#!/bin/bash\necho alt\n"
+    assert not (offen / "neu").exists()
+
+
+@pytest.mark.parametrize("name", ["options.json", "kuma-monitore/x.json", "NOTIZ.md", "regeln.yaml", "liste.txt"])
+def test_daten_bleiben_schreibbar(freigabe, name):
+    inhalt = "{}" if name.endswith(".json") else "# Titel\n"
+    assert "geschrieben" in server.datei_schreiben(f"appdata/filen-webdav/{name}", inhalt)
