@@ -4,11 +4,14 @@ Zugriff nur mit Bearer-Token (MCP_TOKEN, weitere Zugänge mit eigenem Token und 
 Dateien unter den freigegebenen Wurzeln lesen und schreiben.
 """
 
+import asyncio
 import base64
 import contextlib
 import datetime as dt
 import functools
 import hmac
+import html
+import ipaddress
 import json
 import os
 import re
@@ -695,6 +698,43 @@ NUR_LESEN = frozenset({
 })
 
 
+def auffaellige_container():
+    """Namen der Container, die laufen sollten, aber hängen: Gesundheitsprüfung gescheitert, Neustart-Schleife,
+    angehalten oder tot. Gestoppte gehören nicht dazu, die können absichtlich aus sein."""
+    aus = []
+    for c in dk().containers.list(all=True):
+        st = c.attrs.get("State", {})
+        if (st.get("Health") or {}).get("Status") == "unhealthy" or st.get("Status") in ("restarting", "paused", "dead"):
+            aus.append(c.name)
+    return sorted(aus)
+
+
+_ZUSTAND = {"bis": 0.0, "namen": []}
+_ZUSTAND_SPERRE = threading.Lock()
+
+
+def zustand_seite():
+    """Kleine HTML-Seite für Home Assistant (Integration „Scrape“). Docker wird höchstens alle 15 s gefragt."""
+    with _ZUSTAND_SPERRE:
+        if time.monotonic() >= _ZUSTAND["bis"]:
+            _ZUSTAND.update(namen=auffaellige_container(), bis=time.monotonic() + 15)
+        namen = list(_ZUSTAND["namen"])
+    return (f'<!doctype html><html><body><p id="anzahl">{len(namen)}</p>'
+            f'<p id="namen">{html.escape(", ".join(namen)) or "keine"}</p></body></html>').encode()
+
+
+def aus_dem_heimnetz(scope, kopf):
+    """Direkte Anfrage von einer privaten Adresse? Über Tailscale (Funnel, Serve) oder einen anderen Proxy
+    weitergereichte Anfragen tragen immer eine dieser Kopfzeilen und zählen nicht dazu."""
+    if any(k in (b"forwarded", b"x-forwarded-for", b"x-forwarded-host", b"x-real-ip") or k.startswith(b"tailscale-")
+           for k in kopf):
+        return False
+    try:
+        return ipaddress.ip_address((scope.get("client") or ("",))[0]).is_private
+    except ValueError:
+        return False
+
+
 def zugaenge(env=None):
     """Alle Zugänge als Liste (Name, Token, darf schreiben). MCP_TOKEN ist der Hauptzugang und darf alles.
     MCP_TOKEN_<NAME> ist ein weiterer; er liest nur, außer MCP_ROLLE_<NAME> ist „schreiben“. Ein fehlerhafter weiterer
@@ -750,7 +790,8 @@ def nur_lesend(koerper):
 
 
 def mit_token(app, liste=None):
-    """ASGI-Hülle: jede HTTP-Anfrage braucht 'Authorization: Bearer <Token>' eines Zugangs (außer /gesund).
+    """ASGI-Hülle: jede HTTP-Anfrage braucht 'Authorization: Bearer <Token>' eines Zugangs (außer /gesund und
+    /zustand, das nur direkt aus dem Heimnetz antwortet).
     Jede Anfrage – erlaubt oder abgewiesen – landet im Zugriffsprotokoll."""
     liste = zugaenge() if liste is None else liste
 
@@ -777,6 +818,12 @@ def mit_token(app, liste=None):
         kopf = dict(scope.get("headers") or [])
         anfrage = f"{_sauber(scope.get('method'), 10)} {_sauber(scope.get('path'), 60)}"
         herkunft = _herkunft(scope, kopf)
+        if scope.get("path") == "/zustand" and scope.get("method") == "GET" and aus_dem_heimnetz(scope, kopf):
+            try:
+                seite = await asyncio.to_thread(zustand_seite)
+            except (docker.errors.DockerException, OSError):
+                return await antwort(send, 503, b"docker nicht erreichbar")
+            return await antwort(send, 200, seite, b"text/html; charset=utf-8")
         zugang = erkennen(kopf.get(b"authorization", b""))
         if zugang is None:
             _protokoll(f"401 {anfrage} {herkunft} abgewiesen")
