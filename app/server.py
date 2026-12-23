@@ -8,6 +8,7 @@ import asyncio
 import base64
 import contextlib
 import datetime as dt
+import fnmatch
 import functools
 import hmac
 import html
@@ -51,6 +52,9 @@ def _liste(name, standard):
 # Ordner direkt unter appdata: SCHREIBEN = nur diese dürfen geändert werden, GESPERRT = weder lesen noch schreiben
 SCHREIBEN = _liste("SCHREIBEN_ERLAUBT", "filen-webdav")
 GESPERRT = _liste("GESPERRT", "kassensturz,stichtag")
+# Dateinamen (Muster), die auch in freigegebenen Ordnern nur lesbar sind: Skripte und Compose-Dateien startet auf dem
+# Server meist root, von Hand oder per Cron. Wer sie ändern dürfte, hätte damit Zugriff auf den ganzen Server.
+NUR_LESBAR = _liste("NUR_LESBAR", "*.sh,docker-compose*.y*ml,compose*.y*ml")
 # Dateien mit Zugangsdaten, die nie gelesen oder geschrieben werden (auch nicht maskiert)
 GEHEIME_DATEI = re.compile(
     r"(\.env$|^\.env\b|^rclone\.conf$|\.(key|pem|p12|pfx|jks|keystore|kdbx)$|^secrets?\b|^id_(rsa|ed25519)"
@@ -189,6 +193,10 @@ def geheime_datei(name):
     return bool(GEHEIME_DATEI.search(name)) and not _BEISPIEL.search(name)
 
 
+def nur_lesbar(name):
+    return any(fnmatch.fnmatchcase(name.lower(), muster.lower()) for muster in NUR_LESBAR)
+
+
 def aufloesen(pfad, schreiben=False):
     """'appdata/filen-webdav/data/options.json' -> echter Pfad, nur innerhalb der Wurzel."""
     teile = pfad.strip().strip("/").split("/", 1)
@@ -211,6 +219,8 @@ def aufloesen(pfad, schreiben=False):
         if schreiben and oben not in SCHREIBEN:
             erlaubt = ", ".join(sorted(SCHREIBEN)) or "keine"
             raise Fehler(f"Schreiben nur unter appdata/{{{erlaubt}}} erlaubt")
+    if schreiben and nur_lesbar(os.path.basename(ziel)):
+        raise Fehler(f"„{os.path.basename(ziel)}“ ist nur lesbar: Skripte und Compose-Dateien ändert der Besitzer am Server")
     teile_rel = [] if ziel == basis else os.path.relpath(ziel, basis).split(os.sep)
     if any(GEHEIMER_ORDNER.search(t) for t in teile_rel) or (teile_rel and geheime_datei(teile_rel[-1])):
         raise Fehler("Pfad enthält Zugangsdaten und ist gesperrt")
@@ -225,6 +235,7 @@ mcp = MCPServer(
         "Zugriff auf den Unraid-Server: Docker-Container auflisten, Protokolle lesen, starten/stoppen/neu starten, "
         "Einstellungen ansehen und Dateien unter appdata lesen; ändern nur in den freigegebenen Ordnern, gesperrte Ordner und "
         "Dateien mit Zugangsdaten (rclone.conf, .env, Schlüssel) sind nicht erreichbar (vorlagen = Unraid-Vorlagen, nur lesen). "
+        "Skripte (*.sh) und Compose-Dateien sind nur lesbar: Änderungen daran dem Nutzer als Befehl geben. "
         "Jobradar: Profil, Regeln und Stellen lesen, neue Stellen anlegen und Suchläufe vermerken (jobradar_*). "
         "Geheimnisse (Passwörter, Tokens, Schlüssel) erscheinen als *** – in JSON, in .env/.conf-Zeilen, in Vorlagen und in "
         "Protokollen; beim Schreiben einer JSON-Datei bleibt ein *** der alte Wert, andere Dateien mit *** werden nicht "

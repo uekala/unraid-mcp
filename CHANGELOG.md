@@ -1,5 +1,11 @@
 # Änderungen
 
+## 0.7.3
+
+- Skripte (`*.sh`) und Compose-Dateien sind auch in freigegebenen Ordnern nur noch lesbar. Auf dem Server führt sie meist
+  root aus; wer sie ändern kann, hätte damit Zugriff auf den ganzen Server. Andere Muster setzt `NUR_LESBAR`, leer
+  schaltet die Sperre ab.
+
 ## 0.7.2
 
 - `/zustand`: Ein gestoppter Container zählt nicht mehr als hängend, auch wenn seine letzte Gesundheitsprüfung vor dem
