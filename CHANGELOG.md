@@ -1,5 +1,14 @@
 # Änderungen
 
+## 0.7.1
+
+- Socket-Proxy (`deploy/haproxy.cfg.template`): Lesen ist auf Liste, Einstellungen, Protokoll und Statistik der Container
+  begrenzt. Bisher waren mit `CONTAINERS=1` auch `archive` und `export` offen, also alle Dateien aus jedem Container
+  (CVE-2026-78122), ebenso `attach` und `top`. Pfade mit `..` lehnt der Proxy ab. Die Werkzeuge brauchen davon nichts.
+  **Zum Übernehmen** die neue Vorlage neben die Compose-Datei legen und `unraid-mcp-docker` neu starten.
+- Neues Basis-Image mit Python 3.14.11 und aktuellen Debian-Paketen: schließt bekannte Lücken in OpenSSL, glibc und
+  weiteren Systembibliotheken. An den Funktionen ändert sich nichts.
+
 ## 0.7.0
 
 - Neue Seite `/zustand` für Home Assistant: Anzahl und Namen der Container, die hängen (Gesundheitsprüfung gescheitert,

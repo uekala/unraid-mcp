@@ -63,9 +63,13 @@ Weitere Ordner zum Schreiben freigeben: `SCHREIBEN_ERLAUBT` in der Compose-Datei
 `tecnativa/docker-socket-proxy` prüft `POST` vor allen Freigaben: Mit `POST=0` scheitern auch `start`, `stop` und
 `restart` mit 403, obwohl `ALLOW_START`, `ALLOW_STOP` und `ALLOW_RESTARTS` gesetzt sind. Mit `POST=1` wäre dagegen
 zusammen mit `CONTAINERS=1` auch `containers/create` offen – damit ließe sich ein Container mit Zugriff auf den Host
-anlegen. `deploy/haproxy.cfg.template` ist die Vorlage des Proxys mit genau einer geänderten Zeile: lesen wie bisher,
-`POST` nur auf `/containers/<name>/start`, `/stop` und `/restart`. `kill`, `create`, `exec`, `update` und `DELETE`
-bleiben gesperrt.
+anlegen. In `deploy/haproxy.cfg.template` ist `POST` deshalb nur auf `/containers/<name>/start`, `/stop` und
+`/restart` erlaubt. `kill`, `create`, `exec`, `update` und `DELETE` bleiben gesperrt.
+
+Auch beim Lesen ist die Vorlage enger als das Original: Dort öffnet `CONTAINERS=1` alles unter `/containers`, auch
+`archive` und `export` und damit jede Datei in jedem Container. Hier sind es nur `/containers/json` sowie `json`, `logs`
+und `stats` je Container. Die Einstellungen (`json`) enthalten weiterhin die Umgebungsvariablen; `container_details`
+maskiert sie.
 
 Ohne Compose (Container über eine Unraid-Vorlage): Datei nach `/mnt/user/appdata/unraid-mcp/haproxy.cfg.template` legen
 und im Proxy-Container als Pfad einbinden – Container-Pfad `/usr/local/etc/haproxy/haproxy.cfg.template`, nur lesen.
