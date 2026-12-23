@@ -176,3 +176,36 @@ def test_ersetzen_verraet_kein_geheimnis(freigabe):
     assert len(texte) == 1
     server.datei_ersetzen("appdata/filen-webdav/dienst.conf", "port=1", "port=2")
     assert datei.read_text(encoding="utf-8") == "port=2\nAPI_TOKEN=abc123\n"
+
+
+@pytest.mark.parametrize("name", [
+    "sicherung.sh", "neu/tief/wache.SH", "docker-compose.yml", "docker-compose.override.yaml", "compose.yaml",
+])
+def test_skripte_sind_nur_lesbar(freigabe, name):
+    """Skripte und Compose-Dateien startet root: Sie dürfen weder geändert noch angelegt werden."""
+    datei = freigabe / "appdata" / "filen-webdav" / name
+    pfad = f"appdata/filen-webdav/{name}"
+    with pytest.raises(server.Fehler, match="nur lesbar"):
+        server.datei_schreiben(pfad, "neu")
+    assert not datei.parent.exists() or not datei.exists()
+    datei.parent.mkdir(parents=True, exist_ok=True)
+    datei.write_text("echo alt\n")
+    assert server.datei_lesen(pfad) == "echo alt\n"
+    for schreiben in (lambda: server.datei_schreiben(pfad, "neu"), lambda: server.datei_ersetzen(pfad, "alt", "neu")):
+        with pytest.raises(server.Fehler, match="nur lesbar"):
+            schreiben()
+    assert datei.read_text() == "echo alt\n"
+
+
+def test_verknuepfung_auf_skript_ist_nur_lesbar(freigabe):
+    offen = freigabe / "appdata" / "filen-webdav"
+    (offen / "wache.sh").write_text("echo alt\n")
+    (offen / "harmlos.txt").symlink_to(offen / "wache.sh")
+    with pytest.raises(server.Fehler, match="nur lesbar"):
+        server.datei_schreiben("appdata/filen-webdav/harmlos.txt", "neu")
+
+
+def test_nur_lesbar_laesst_sich_abschalten(freigabe, monkeypatch):
+    monkeypatch.setattr(server, "NUR_LESBAR", set())
+    server.datei_schreiben("appdata/filen-webdav/wache.sh", "echo neu\n")
+    assert (freigabe / "appdata" / "filen-webdav" / "wache.sh").read_text() == "echo neu\n"

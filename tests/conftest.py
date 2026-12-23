@@ -16,7 +16,7 @@ os.makedirs(APPDATA)
 os.makedirs(VORLAGEN)
 TOKEN = "t" * 40
 
-for name in ("SCHREIBEN_ERLAUBT", "GESPERRT", "GESCHUETZT", "ENV_KLARTEXT", "MAX_DATEI_KB", "ZUGRIFFSPROTOKOLL"):
+for name in ("SCHREIBEN_ERLAUBT", "GESPERRT", "GESCHUETZT", "ENV_KLARTEXT", "NUR_LESBAR", "MAX_DATEI_KB", "ZUGRIFFSPROTOKOLL"):
     os.environ.pop(name, None)
 os.environ.update({"MCP_TOKEN": TOKEN, "APPDATA_PFAD": APPDATA, "VORLAGEN_PFAD": VORLAGEN})
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
