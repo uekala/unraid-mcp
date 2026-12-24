@@ -1,5 +1,11 @@
 # Änderungen
 
+## 0.7.4
+
+- Nur lesbar sind jetzt auch `Dockerfile*`, `.dockerignore`, `*.mjs`, `*.cjs`, `*.js`, `*.py`, `package.json`,
+  `package-lock.json` und jede Datei, deren erste Zeile mit `#!` beginnt. Sie werden beim nächsten Bau oder Start zu
+  einem laufenden Dienst. `NUR_LESBAR` ersetzt die Liste, leer schaltet auch die Prüfung auf `#!` ab.
+
 ## 0.7.3
 
 - Skripte (`*.sh`) und Compose-Dateien sind auch in freigegebenen Ordnern nur noch lesbar. Auf dem Server führt sie meist

@@ -53,8 +53,11 @@ def _liste(name, standard):
 SCHREIBEN = _liste("SCHREIBEN_ERLAUBT", "filen-webdav")
 GESPERRT = _liste("GESPERRT", "kassensturz,stichtag")
 # Dateinamen (Muster), die auch in freigegebenen Ordnern nur lesbar sind: Skripte und Compose-Dateien startet auf dem
-# Server meist root, von Hand oder per Cron. Wer sie ändern dürfte, hätte damit Zugriff auf den ganzen Server.
-NUR_LESBAR = _liste("NUR_LESBAR", "*.sh,docker-compose*.y*ml,compose*.y*ml")
+# Server meist root, von Hand oder per Cron; Dockerfiles und Programmdateien werden beim nächsten Bau zu einem Dienst.
+# Wer sie ändern dürfte, hätte damit Zugriff auf den Server oder auf die Geheimnisse des Dienstes.
+NUR_LESBAR = _liste(
+    "NUR_LESBAR",
+    "*.sh,docker-compose*.y*ml,compose*.y*ml,Dockerfile*,.dockerignore,*.mjs,*.cjs,*.js,*.py,package.json,package-lock.json")
 # Dateien mit Zugangsdaten, die nie gelesen oder geschrieben werden (auch nicht maskiert)
 GEHEIME_DATEI = re.compile(
     r"(\.env$|^\.env\b|^rclone\.conf$|\.(key|pem|p12|pfx|jks|keystore|kdbx)$|^secrets?\b|^id_(rsa|ed25519)"
@@ -220,7 +223,8 @@ def aufloesen(pfad, schreiben=False):
             erlaubt = ", ".join(sorted(SCHREIBEN)) or "keine"
             raise Fehler(f"Schreiben nur unter appdata/{{{erlaubt}}} erlaubt")
     if schreiben and nur_lesbar(os.path.basename(ziel)):
-        raise Fehler(f"„{os.path.basename(ziel)}“ ist nur lesbar: Skripte und Compose-Dateien ändert der Besitzer am Server")
+        raise Fehler(f"„{os.path.basename(ziel)}“ ist nur lesbar: Skripte, Compose- und Programmdateien ändert der "
+                     "Besitzer am Server")
     teile_rel = [] if ziel == basis else os.path.relpath(ziel, basis).split(os.sep)
     if any(GEHEIMER_ORDNER.search(t) for t in teile_rel) or (teile_rel and geheime_datei(teile_rel[-1])):
         raise Fehler("Pfad enthält Zugangsdaten und ist gesperrt")
@@ -235,7 +239,8 @@ mcp = MCPServer(
         "Zugriff auf den Unraid-Server: Docker-Container auflisten, Protokolle lesen, starten/stoppen/neu starten, "
         "Einstellungen ansehen und Dateien unter appdata lesen; ändern nur in den freigegebenen Ordnern, gesperrte Ordner und "
         "Dateien mit Zugangsdaten (rclone.conf, .env, Schlüssel) sind nicht erreichbar (vorlagen = Unraid-Vorlagen, nur lesen). "
-        "Skripte (*.sh) und Compose-Dateien sind nur lesbar: Änderungen daran dem Nutzer als Befehl geben. "
+        "Skripte, Compose-Dateien, Dockerfiles und Programmdateien (*.sh, *.mjs, *.js, *.py) sind nur lesbar: "
+        "Änderungen daran dem Nutzer als Befehl geben. "
         "Jobradar: Profil, Regeln und Stellen lesen, neue Stellen anlegen und Suchläufe vermerken (jobradar_*). "
         "Geheimnisse (Passwörter, Tokens, Schlüssel) erscheinen als *** – in JSON, in .env/.conf-Zeilen, in Vorlagen und in "
         "Protokollen; beim Schreiben einer JSON-Datei bleibt ein *** der alte Wert, andere Dateien mit *** werden nicht "
@@ -425,6 +430,11 @@ def datei_lesen(pfad: str) -> str:
     return maskiere_text(text, "xml" if ziel.lower().endswith(".xml") else "text")
 
 
+def _anfang(ziel):
+    with open(ziel, "rb") as f:
+        return f.read(2)
+
+
 @werkzeug
 def datei_schreiben(pfad: str, inhalt: str) -> str:
     """Textdatei in einem freigegebenen Ordner unter appdata schreiben (neu oder ersetzen). Vorher entsteht eine Kopie <datei>.<zeit>.bak.
@@ -435,6 +445,9 @@ def datei_schreiben(pfad: str, inhalt: str) -> str:
     if len(inhalt.encode()) > MAX_LESEN:
         raise Fehler(f"Inhalt größer als {MAX_LESEN // 1024} KB")
     vorhanden = os.path.isfile(ziel)
+    # Skripte ohne passende Endung erkennt man an der ersten Zeile (#!)
+    if NUR_LESBAR and (inhalt.startswith("#!") or (vorhanden and _anfang(ziel) == b"#!")):
+        raise Fehler("Skripte (erste Zeile beginnt mit #!) sind nur lesbar: Die ändert der Besitzer am Server")
     if ziel.endswith(".json"):
         try:
             neu = json.loads(inhalt)
